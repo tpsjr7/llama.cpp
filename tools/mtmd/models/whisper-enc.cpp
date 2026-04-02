@@ -35,12 +35,10 @@ ggml_cgraph * clip_graph_whisper_enc::build() {
             ggml_tensor * conv1 = ggml_conv_1d_ph(ctx0, model.conv1d_1_w, inp_chunk, 1, 1);
             conv1 = ggml_add(ctx0, conv1, model.conv1d_1_b);
             conv1 = ggml_gelu_erf(ctx0, conv1);
-            cb(conv1, "after_conv1", -1);
 
             ggml_tensor * conv2 = ggml_conv_1d_ph(ctx0, model.conv1d_2_w, conv1, 2, 1);
             conv2 = ggml_add(ctx0, conv2, model.conv1d_2_b);
             conv2 = ggml_gelu_erf(ctx0, conv2);
-            cb(conv2, "after_conv2", -1);
 
             ggml_tensor * inp_chunk_pos = ggml_cont(ctx0, ggml_transpose(ctx0, conv2));
             cb(inp_chunk_pos, "after_conv1d", -1);
@@ -73,13 +71,11 @@ ggml_cgraph * clip_graph_whisper_enc::build() {
             conv = ggml_add(ctx0, conv, model.conv1d_1_b);
 
             conv = ggml_gelu_erf(ctx0, conv);
-            cb(conv, "after_conv1", -1);
 
             conv = ggml_conv_1d_ph(ctx0, model.conv1d_2_w, conv, 2, 1);
             conv = ggml_add(ctx0, conv, model.conv1d_2_b);
 
             conv = ggml_gelu_erf(ctx0, conv);
-            cb(conv, "after_conv2", -1);
 
             inp = ggml_cont(ctx0, ggml_transpose(ctx0, conv));
             cb(inp, "after_conv1d", -1);

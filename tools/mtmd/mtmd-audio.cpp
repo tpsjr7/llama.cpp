@@ -554,9 +554,6 @@ bool mtmd_audio_preprocessor_whisper::preprocess(const float *                 s
         return false;
     }
 
-    // Preserve the true effective audio length before the minimum-length padding above.
-    // HF uses the unpadded feature attention mask to keep only valid audio frames.
-    out_full.n_len_org = static_cast<int>(n_samples_original);
     out_full.n_len_valid = std::min(
         out_full.n_len,
         static_cast<int>((n_samples_original + static_cast<size_t>(params.hop_length) - 1) /
@@ -579,11 +576,9 @@ bool mtmd_audio_preprocessor_whisper::preprocess(const float *                 s
         mtmd_audio_mel out_chunk;
         out_chunk.n_len     = n_len;
         out_chunk.n_mel     = out_full.n_mel;
-        out_chunk.n_len_org = out_full.n_len_org;
+        out_chunk.n_len_org = out_full.n_mel;  // unused
         const int valid_in_chunk = std::max(0, std::min((int) off + n_len, out_full.n_len_valid) - (int) off);
         out_chunk.n_len_valid = valid_in_chunk;
-        out_chunk.n_len_after_conv = valid_in_chunk > 0 ? ((valid_in_chunk - 1) / 2 + 1) : 0;
-        out_chunk.n_len_after_pool = out_chunk.n_len_after_conv / 2;
         out_chunk.data.reserve(out_chunk.n_mel * out_chunk.n_len);
 
         for (int i = 0; i < out_full.n_mel; i++) {

@@ -796,9 +796,14 @@ struct mtmd_tokenizer {
             // TODO: maybe support batching, but this may come with memory cost
             for (auto & mel_spec : mel_spec_chunks) {
                 clip_image_f32_ptr mel_f32(clip_image_f32_init());
-                mel_f32->nx  = mel_spec.n_len;
-                mel_f32->ny  = mel_spec.n_mel;
-                mel_f32->buf = std::move(mel_spec.data);
+                const int n_valid_frames = mel_spec.n_len_valid > 0 ? mel_spec.n_len_valid : mel_spec.n_len;
+                mel_f32->nx = n_valid_frames;
+                mel_f32->ny = mel_spec.n_mel;
+                mel_f32->buf.reserve((size_t) mel_f32->nx * mel_f32->ny);
+                for (int i = 0; i < mel_spec.n_mel; ++i) {
+                    auto src = mel_spec.data.begin() + (size_t) i * mel_spec.n_len;
+                    mel_f32->buf.insert(mel_f32->buf.end(), src, src + mel_f32->nx);
+                }
                 size_t n_tokens = clip_n_output_tokens(ctx->ctx_a, mel_f32.get());
 
                 clip_image_f32_batch batch_f32;

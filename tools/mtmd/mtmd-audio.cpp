@@ -379,6 +379,7 @@ static bool log_mel_spectrogram(
             // TODO: Handle short audio differently or return error
             return false;
         }
+        n_samples = samples_padded.size();
         std::reverse_copy(samples + 1, samples + 1 + stage_2_pad, samples_padded.begin());
     }
 
@@ -437,6 +438,7 @@ static bool log_mel_spectrogram(
     }
 
     const int effective_n_len = n_samples_in / frame_step;
+    out.n_len_valid = effective_n_len;
     if (params.norm_per_feature) {
         GGML_ASSERT(effective_n_len > 1);
         for (int i = 0; i < out.n_mel; i++) {
@@ -515,6 +517,7 @@ bool mtmd_audio_preprocessor_whisper::preprocess(const float *                 s
         return false;
     }
 
+    const size_t n_samples_original = n_samples;
     std::vector<float> smpl;
     // if input is too short, pad with zeros
     // this is to avoid potential issues with stage1/2 padding in log_mel_spectrogram
@@ -551,6 +554,15 @@ bool mtmd_audio_preprocessor_whisper::preprocess(const float *                 s
         return false;
     }
 
+    // Preserve the true effective audio length before the minimum-length padding above.
+    // HF uses the unpadded feature attention mask to keep only valid audio frames.
+    out_full.n_len_org = static_cast<int>(n_samples_original);
+    out_full.n_len_valid = std::min(
+        out_full.n_len,
+        static_cast<int>((n_samples_original + static_cast<size_t>(params.hop_length) - 1) /
+                         static_cast<size_t>(params.hop_length))
+    );
+
     // because the cgraph in clip.cpp only accepts 3000 frames each, we need to split the mel
     // we always expect the mel to have 3000 silent frames at the end
     if (DEBUG) {
@@ -567,7 +579,11 @@ bool mtmd_audio_preprocessor_whisper::preprocess(const float *                 s
         mtmd_audio_mel out_chunk;
         out_chunk.n_len     = n_len;
         out_chunk.n_mel     = out_full.n_mel;
-        out_chunk.n_len_org = out_full.n_mel;  // unused
+        out_chunk.n_len_org = out_full.n_len_org;
+        const int valid_in_chunk = std::max(0, std::min((int) off + n_len, out_full.n_len_valid) - (int) off);
+        out_chunk.n_len_valid = valid_in_chunk;
+        out_chunk.n_len_after_conv = valid_in_chunk > 0 ? ((valid_in_chunk - 1) / 2 + 1) : 0;
+        out_chunk.n_len_after_pool = out_chunk.n_len_after_conv / 2;
         out_chunk.data.reserve(out_chunk.n_mel * out_chunk.n_len);
 
         for (int i = 0; i < out_full.n_mel; i++) {

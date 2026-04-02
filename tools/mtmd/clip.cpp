@@ -154,7 +154,7 @@ struct clip_ctx {
     ggml_backend_buffer_ptr buf;
 
 
-    int max_nodes = 8192;
+    int max_nodes = 32768;
     ggml_backend_sched_ptr sched;
     clip_flash_attn_type flash_attn_type = CLIP_FLASH_ATTN_TYPE_AUTO;
     bool is_allocated = false;
@@ -201,7 +201,7 @@ struct clip_ctx {
         backend_buft.push_back(ggml_backend_get_default_buffer_type(backend_cpu));
 
         sched.reset(
-            ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(), 8192, false, true)
+            ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(), max_nodes, false, true)
         );
 
         if (ctx_params.cb_eval != nullptr) {
@@ -224,6 +224,22 @@ struct clip_ctx {
     }
 };
 
+static size_t mtmd_compute_meta_size_bytes(const clip_ctx * ctx) {
+    if (ctx == nullptr) {
+        return 0;
+    }
+
+    const size_t base = static_cast<size_t>(ctx->max_nodes) * ggml_tensor_overhead() + ggml_graph_overhead();
+
+    if (ctx->proj_type() == PROJECTOR_TYPE_QWEN2A && ctx->model.modality == CLIP_MODALITY_AUDIO) {
+        // Chunked QWEN audio graphs materialize many more view/concat nodes than the
+        // flat image path, so reserve extra graph-builder headroom up front.
+        return std::max<size_t>(base * 8, base + 64ull * 1024ull * 1024ull);
+    }
+
+    return base;
+}
+
 //
 // clip_graph
 //
@@ -234,8 +250,8 @@ clip_graph::clip_graph(clip_ctx * ctx, const clip_image_f32 & img) :
         proj_type(ctx->proj_type()),
         img(img),
         patch_size(hparams.patch_size),
-        n_patches_x(img.nx / patch_size),
-        n_patches_y(img.ny / patch_size),
+        n_patches_x(img.nx / std::max(1, patch_size)),
+        n_patches_y(img.ny / std::max(1, patch_size)),
         n_patches(n_patches_x * n_patches_y),
         n_embd(hparams.n_embd),
         n_head(hparams.n_head),
@@ -246,7 +262,7 @@ clip_graph::clip_graph(clip_ctx * ctx, const clip_image_f32 & img) :
         kq_scale(1.0f / sqrtf((float)d_head)),
         flash_attn_type(ctx->flash_attn_type) {
     struct ggml_init_params params = {
-        /*.mem_size   =*/ ctx->buf_compute_meta.size(),
+        /*.mem_size   =*/ mtmd_compute_meta_size_bytes(ctx),
         /*.mem_buffer =*/ ctx->buf_compute_meta.data(),
         /*.no_alloc   =*/ true,
     };
@@ -2176,7 +2192,7 @@ struct clip_model_loader {
     }
 
     static support_info_graph alloc_compute_meta(clip_ctx & ctx_clip, const clip_image_f32_batch & batch) {
-        ctx_clip.buf_compute_meta.resize(ctx_clip.max_nodes * ggml_tensor_overhead() + ggml_graph_overhead());
+        ctx_clip.buf_compute_meta.resize(mtmd_compute_meta_size_bytes(&ctx_clip));
 
         ggml_cgraph * gf = clip_image_build_graph(&ctx_clip, batch);
         ggml_backend_sched_reserve(ctx_clip.sched.get(), gf);
@@ -2640,8 +2656,8 @@ int clip_n_output_tokens(const struct clip_ctx * ctx, struct clip_image_f32 * im
                     n_patches = n_len / proj_stack_factor;
                 }
 
-                // whisper downscales input token by half after conv1d
-                n_patches /= 2;
+                // Whisper/Qwen audio uses a stride-2 conv that rounds up on odd lengths.
+                n_patches = (n_patches + 1) / 2;
 
                 if (ctx->model.audio_has_avgpool()) {
                     // divide by 2 because of nn.AvgPool1d(2, stride=2)
@@ -2687,6 +2703,7 @@ int clip_n_output_tokens(const struct clip_ctx * ctx, struct clip_image_f32 * im
 
 bool clip_image_encode(struct clip_ctx * ctx, const int n_threads, clip_image_f32 * img, float * vec) {
     clip_image_f32_batch imgs;
+    imgs.is_audio = ctx->model.modality == CLIP_MODALITY_AUDIO;
     clip_image_f32_ptr img_copy(clip_image_f32_init());
     *img_copy = *img;
     imgs.entries.push_back(std::move(img_copy));

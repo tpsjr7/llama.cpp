@@ -13,6 +13,9 @@ struct mtmd_audio_mel {
     int n_len;
     int n_len_org;
     int n_mel;
+    int n_len_valid = 0;
+    int n_len_after_conv = 0;
+    int n_len_after_pool = 0;
 
     std::vector<float> data;
 };

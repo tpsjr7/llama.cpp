@@ -2,27 +2,9 @@
 
 ggml_cgraph * clip_graph_whisper_enc::build() {
     const int n_frames = img.nx;
-    const int n_pos    = n_frames / 2;
-    GGML_ASSERT(model.position_embeddings->ne[1] >= n_pos);
+    const int n_pos    = (n_frames - 1) / 2 + 1;
 
     ggml_tensor * inp = build_inp_raw(1);
-
-    // conv1d block
-    {
-        // convolution + gelu
-        ggml_tensor * cur = ggml_conv_1d_ph(ctx0, model.conv1d_1_w, inp, 1, 1);
-        cur = ggml_add(ctx0, cur, model.conv1d_1_b);
-
-        cur = ggml_gelu_erf(ctx0, cur);
-
-        cur = ggml_conv_1d_ph(ctx0, model.conv1d_2_w, cur, 2, 1);
-        cur = ggml_add(ctx0, cur, model.conv1d_2_b);
-
-        cur = ggml_gelu_erf(ctx0, cur);
-        // transpose
-        inp = ggml_cont(ctx0, ggml_transpose(ctx0, cur));
-        cb(inp, "after_conv1d", -1);
-    }
 
     // sanity check (only check one layer, but it should be the same for all)
     GGML_ASSERT(model.layers[0].ln_1_w && model.layers[0].ln_1_b);
@@ -31,18 +13,90 @@ ggml_cgraph * clip_graph_whisper_enc::build() {
     GGML_ASSERT(model.layers[0].v_b);
     GGML_ASSERT(!model.layers[0].k_b); // no bias for k
 
-    ggml_tensor * pos_embd_selected = ggml_view_2d(
-        ctx0, model.position_embeddings,
-        model.position_embeddings->ne[0], n_pos,
-        model.position_embeddings->nb[1], 0
-    );
-    ggml_tensor * cur = build_vit(
-                            inp, n_pos,
-                            NORM_TYPE_NORMAL,
-                            hparams.ffn_op,
-                            pos_embd_selected,
-                            nullptr);
+    ggml_tensor * cur = nullptr;
+    if (proj_type == PROJECTOR_TYPE_QWEN2A) {
+        const int chunk_n_pos = hparams.attn_window_size > 0 ? hparams.attn_window_size : 100;
+        const int chunk_n_frames = chunk_n_pos * 2;
+        GGML_ASSERT(chunk_n_pos > 0);
+        GGML_ASSERT(model.position_embeddings->ne[1] >= chunk_n_pos);
 
+        for (int frame0 = 0; frame0 < n_frames; frame0 += chunk_n_frames) {
+            const int cur_n_frames = std::min(chunk_n_frames, n_frames - frame0);
+
+            ggml_tensor * inp_chunk = ggml_view_2d(
+                ctx0,
+                inp,
+                cur_n_frames,
+                inp->ne[1],
+                inp->nb[1],
+                frame0 * inp->nb[0]
+            );
+            inp_chunk = ggml_cont(ctx0, inp_chunk);
+            ggml_tensor * conv1 = ggml_conv_1d_ph(ctx0, model.conv1d_1_w, inp_chunk, 1, 1);
+            conv1 = ggml_add(ctx0, conv1, model.conv1d_1_b);
+            conv1 = ggml_gelu_erf(ctx0, conv1);
+            cb(conv1, "after_conv1", -1);
+
+            ggml_tensor * conv2 = ggml_conv_1d_ph(ctx0, model.conv1d_2_w, conv1, 2, 1);
+            conv2 = ggml_add(ctx0, conv2, model.conv1d_2_b);
+            conv2 = ggml_gelu_erf(ctx0, conv2);
+            cb(conv2, "after_conv2", -1);
+
+            ggml_tensor * inp_chunk_pos = ggml_cont(ctx0, ggml_transpose(ctx0, conv2));
+            cb(inp_chunk_pos, "after_conv1d", -1);
+
+            const int cur_n_pos = inp_chunk_pos->ne[1];
+            ggml_tensor * pos_embd_selected = ggml_view_2d(
+                ctx0,
+                model.position_embeddings,
+                model.position_embeddings->ne[0],
+                cur_n_pos,
+                model.position_embeddings->nb[1],
+                0
+            );
+            ggml_tensor * cur_chunk = build_vit(
+                inp_chunk_pos, cur_n_pos,
+                NORM_TYPE_NORMAL,
+                hparams.ffn_op,
+                pos_embd_selected,
+                nullptr);
+            cur = cur == nullptr ? cur_chunk : ggml_concat(ctx0, cur, cur_chunk, 1);
+        }
+        GGML_ASSERT(cur != nullptr);
+    } else {
+        GGML_ASSERT(model.position_embeddings->ne[1] >= n_pos);
+
+        // conv1d block
+        {
+            // convolution + gelu
+            ggml_tensor * conv = ggml_conv_1d_ph(ctx0, model.conv1d_1_w, inp, 1, 1);
+            conv = ggml_add(ctx0, conv, model.conv1d_1_b);
+
+            conv = ggml_gelu_erf(ctx0, conv);
+            cb(conv, "after_conv1", -1);
+
+            conv = ggml_conv_1d_ph(ctx0, model.conv1d_2_w, conv, 2, 1);
+            conv = ggml_add(ctx0, conv, model.conv1d_2_b);
+
+            conv = ggml_gelu_erf(ctx0, conv);
+            cb(conv, "after_conv2", -1);
+
+            inp = ggml_cont(ctx0, ggml_transpose(ctx0, conv));
+            cb(inp, "after_conv1d", -1);
+        }
+
+        ggml_tensor * pos_embd_selected = ggml_view_2d(
+            ctx0, model.position_embeddings,
+            model.position_embeddings->ne[0], n_pos,
+            model.position_embeddings->nb[1], 0
+        );
+        cur = build_vit(
+            inp, n_pos,
+            NORM_TYPE_NORMAL,
+            hparams.ffn_op,
+            pos_embd_selected,
+            nullptr);
+    }
     cb(cur, "after_transformer", -1);
 
     if (model.audio_has_stack_frames()) {

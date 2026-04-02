@@ -4154,6 +4154,7 @@ class PaddleOCRVisionModel(MmprojModel):
     "Qwen2VLForConditionalGeneration",
     "Qwen2_5_VLForConditionalGeneration",
     "Qwen2_5OmniModel",
+    "Qwen2_5OmniForConditionalGeneration",
 )
 class Qwen2VLModel(TextModel):
     model_arch = gguf.MODEL_ARCH.QWEN2VL
@@ -4250,7 +4251,7 @@ class Qwen2VLVisionModel(MmprojModel):
                 yield from super().modify_tensors(data_torch, name, bid)
 
 
-@ModelBase.register("Qwen2_5OmniModel")
+@ModelBase.register("Qwen2_5OmniModel", "Qwen2_5OmniForConditionalGeneration")
 class Qwen25OmniModel(Qwen2VLVisionModel):
     has_vision_encoder = True
     has_audio_encoder = True
@@ -4304,6 +4305,10 @@ class Qwen25OmniModel(Qwen2VLVisionModel):
                 # this tensor is left unused in transformers code
                 # https://github.com/huggingface/transformers/blob/6e3063422c4b1c014aa60c32b9254fd2902f0f28/src/transformers/models/qwen2_5_omni/modular_qwen2_5_omni.py#L1809
                 return
+            # Qwen2VLVisionModel only forwards visual tensors, so bypass it for audio.
+            yield from ModelBase.modify_tensors(self, data_torch, name, bid)
+            return
+
         yield from super().modify_tensors(data_torch, name, bid)
 
 

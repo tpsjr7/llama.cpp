@@ -63,6 +63,26 @@ const char * clip_patch_merge_type(const struct clip_ctx * ctx);
 
 int clip_n_output_tokens(const struct clip_ctx * ctx, struct clip_image_f32 * img);
 
+static inline int clip_audio_output_tokens_whisper(int n_frames, int proj_stack_factor, bool has_stack_frames, bool has_avgpool) {
+    int n_tokens = n_frames;
+
+    if (has_stack_frames) {
+        GGML_ASSERT(proj_stack_factor > 0);
+        n_tokens = ((n_tokens + proj_stack_factor - 1) / proj_stack_factor) * proj_stack_factor;
+        n_tokens /= proj_stack_factor;
+    }
+
+    // Whisper/Qwen audio uses a stride-2 conv that rounds up on odd lengths.
+    n_tokens = (n_tokens + 1) / 2;
+
+    if (has_avgpool) {
+        // divide by 2 because of nn.AvgPool1d(2, stride=2)
+        n_tokens /= 2;
+    }
+
+    return n_tokens;
+}
+
 // for M-RoPE, this will be the number of token positions in X and Y directions
 // for other models, X will be the total number of tokens and Y will be 1
 int clip_n_output_tokens_x(const struct clip_ctx * ctx, struct clip_image_f32 * img);

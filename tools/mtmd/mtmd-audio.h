@@ -18,6 +18,26 @@ struct mtmd_audio_mel {
     std::vector<float> data;
 };
 
+static inline int mtmd_audio_n_len_from_samples(size_t n_samples, int hop_length) {
+    GGML_ASSERT(hop_length > 0);
+    GGML_ASSERT(n_samples <= static_cast<size_t>(INT32_MAX));
+    return static_cast<int>(n_samples / static_cast<size_t>(hop_length));
+}
+
+static inline int mtmd_audio_n_len_valid_from_samples(size_t n_samples, int hop_length, int n_len_max) {
+    GGML_ASSERT(hop_length > 0);
+    GGML_ASSERT(n_len_max >= 0);
+    const size_t n_frames = (n_samples + static_cast<size_t>(hop_length) - 1) / static_cast<size_t>(hop_length);
+    return std::min(n_len_max, static_cast<int>(n_frames));
+}
+
+static inline int mtmd_audio_n_len_valid_in_chunk(int off, int n_len, int n_len_valid) {
+    GGML_ASSERT(off >= 0);
+    GGML_ASSERT(n_len >= 0);
+    GGML_ASSERT(n_len_valid >= 0);
+    return std::max(0, std::min(off + n_len, n_len_valid) - off);
+}
+
 struct mtmd_audio_mel_filters {
     int32_t n_mel;
     int32_t n_fft;

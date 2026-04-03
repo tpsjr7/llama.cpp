@@ -2746,17 +2746,13 @@ int clip_n_output_tokens(const struct clip_ctx * ctx, struct clip_image_f32 * im
                 const int proj_stack_factor = ctx->model.hparams.proj_stack_factor;
                 if (ctx->model.audio_has_stack_frames()) {
                     GGML_ASSERT(proj_stack_factor > 0);
-                    const int n_len = CLIP_ALIGN(n_patches, proj_stack_factor);
-                    n_patches = n_len / proj_stack_factor;
                 }
 
-                // Whisper/Qwen audio uses a stride-2 conv that rounds up on odd lengths.
-                n_patches = (n_patches + 1) / 2;
-
-                if (ctx->model.audio_has_avgpool()) {
-                    // divide by 2 because of nn.AvgPool1d(2, stride=2)
-                    n_patches /= 2;
-                }
+                n_patches = clip_audio_output_tokens_whisper(
+                    n_patches,
+                    proj_stack_factor,
+                    ctx->model.audio_has_stack_frames(),
+                    ctx->model.audio_has_avgpool());
             } break;
         case PROJECTOR_TYPE_GLMA:
             {

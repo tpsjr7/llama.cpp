@@ -437,7 +437,7 @@ static bool log_mel_spectrogram(
         }
     }
 
-    const int effective_n_len = n_samples_in / frame_step;
+    const int effective_n_len = mtmd_audio_n_len_from_samples(n_samples_in, frame_step);
     out.n_len_valid = effective_n_len;
     if (params.norm_per_feature) {
         GGML_ASSERT(effective_n_len > 1);
@@ -554,11 +554,7 @@ bool mtmd_audio_preprocessor_whisper::preprocess(const float *                 s
         return false;
     }
 
-    out_full.n_len_valid = std::min(
-        out_full.n_len,
-        static_cast<int>((n_samples_original + static_cast<size_t>(params.hop_length) - 1) /
-                         static_cast<size_t>(params.hop_length))
-    );
+    out_full.n_len_valid = mtmd_audio_n_len_valid_from_samples(n_samples_original, params.hop_length, out_full.n_len);
 
     // because the cgraph in clip.cpp only accepts 3000 frames each, we need to split the mel
     // we always expect the mel to have 3000 silent frames at the end
@@ -577,7 +573,7 @@ bool mtmd_audio_preprocessor_whisper::preprocess(const float *                 s
         out_chunk.n_len     = n_len;
         out_chunk.n_mel     = out_full.n_mel;
         out_chunk.n_len_org = out_full.n_mel;  // unused
-        const int valid_in_chunk = std::max(0, std::min((int) off + n_len, out_full.n_len_valid) - (int) off);
+        const int valid_in_chunk = mtmd_audio_n_len_valid_in_chunk((int) off, n_len, out_full.n_len_valid);
         out_chunk.n_len_valid = valid_in_chunk;
         out_chunk.data.reserve(out_chunk.n_mel * out_chunk.n_len);
 
